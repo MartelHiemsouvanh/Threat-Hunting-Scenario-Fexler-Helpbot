@@ -1,0 +1,127 @@
+// The Fexler Helpbot Compromise: hunt queries
+// Workspace: LAW-HuntPractice · Window: 2026-10-10 16:00 to 2026-10-12 23:59 UTC
+
+
+// ===== A1. Alert queue: every rule that fired in the window =====
+// Why: triage starting point; every rule that fired. Look for: rules that fire nightly (noise) vs one-off high-severity rules.
+FexlerSecurityAlert_CL
+| where OriginalTime between (datetime(2026-10-10 16:00) .. datetime(2026-10-12 23:59))
+| summarize Alerts=count(), FirstFired=min(OriginalTime), LastFired=max(OriginalTime) by AlertName, AlertSeverity
+| sort by FirstFired asc
+
+
+// ===== A2. Outbound baseline per server (Traffic Analytics) =====
+// Why: baseline outbound traffic per server. Look for: a non-standard port to non-Azure ranges repeating every interval.
+FexlerNTANetAnalytics_CL
+| where OriginalTime between (datetime(2026-10-10 16:00) .. datetime(2026-10-12 23:59))
+| where FlowDirection == "Outbound" and FlowStatus == "Allowed" and isnotempty(DestPublicIps)
+| summarize Flows=sum(toint(AllowedOutFlows)) by SrcIp, DestPort, DestPublicIps
+| top 40 by Flows
+
+
+// ===== A3. Implants holding the C2 (one row per ProcessGuid) =====
+// Why: ProcessGuid identifies one process instance; Sysmon events are duplicated. Look for: how many implants were alive at cut-off.
+FexlerSysmonNetwork_CL
+| where Computer == "FX-HELP01" and DestinationIp in ("104.21.57.185","172.67.165.116")
+| where Image endswith "python3.12"
+| summarize Conns=count(), FirstSeen=min(OriginalTime), LastSeen=max(OriginalTime) by ProcessGuid
+
+
+// ===== A4. Beacon interval per process =====
+// Why: beacon gaps must be measured per process. Look for: clusters of gaps that reveal sleep and jitter.
+FexlerSysmonNetwork_CL
+| where Computer == "FX-HELP01" and DestinationIp in ("104.21.57.185","172.67.165.116") and Image endswith "python3.12"
+| distinct ProcessGuid, OriginalTime
+| sort by ProcessGuid asc, OriginalTime asc
+| extend Gap = iff(prev(ProcessGuid)==ProcessGuid, (OriginalTime-prev(OriginalTime))/1s, real(null))
+| where isnotnull(Gap) and Gap < 60
+| summarize n=count() by Bucket=round(Gap,1)
+
+
+// ===== A5. Allowed C2 connections and channel span (flow log) =====
+// Why: flow log B/E/D records are the authoritative count. Look for: first and last allowed flow, and the deny rule that took over.
+FexlerFlowLog_CL
+| where SrcIp == "10.20.8.10" and DestIp in ("104.21.57.185","172.67.165.116") and DestPort == 8443
+| summarize n=count(), First=min(FlowTime), Last=max(FlowTime) by FlowState, Rule
+
+
+// ===== A6. NSG rule changes with caller and token =====
+// Why: network control changes live in the control plane. Look for: caller IP and token (uti) behind each rule.
+FexlerAzureActivity_CL
+| where OperationNameValue has "SECURITYRULES" and ActivityStatusValue == "Success"
+| extend P=parse_json(tostring(Properties_d)), C=parse_json(tostring(Claims_d))
+| project OriginalTime, Caller, CallerIpAddress, Resource=tostring(P.resource), uti=tostring(C.uti)
+
+
+// ===== A7. Run Command operations and tokens =====
+// Why: Run Command is root code execution without a login. Look for: an unusual source IP or token.
+FexlerAzureActivity_CL
+| where OperationNameValue has "RUNCOMMAND"
+| extend C=parse_json(tostring(Claims_d))
+| project OriginalTime, Caller, CallerIpAddress, ActivityStatusValue, uti=tostring(C.uti)
+
+
+// ===== A8. Run Command folder → host processes =====
+// Why: the guest agent numbers each Run Command folder. Look for: the folder whose processes start when the implant does.
+FexlerSysmonProcess_CL
+| where Computer == "FX-HELP01" and EventID == "1"
+| extend Folder = extract(@"run-command[^/]*/download/(\d+)", 1, strcat(CommandLine," ",CurrentDirectory))
+| where isnotempty(Folder)
+| summarize First=min(OriginalTime), n=dcount(ProcessGuid) by Folder
+
+
+// ===== A9. Operator tasking: children of the beacon =====
+// Why: every operator command is a child of the beacon. Look for: setup checks within 2 s of startup vs hands-on tasking.
+FexlerSysmonProcess_CL
+| where Computer == "FX-HELP01" and EventID == "1"
+| where ParentProcessGuid == "{87af06b6-1e53-6acb-bd2f-700000000000}"
+| distinct ProcessGuid, OriginalTime, CommandLine
+| sort by OriginalTime asc
+
+
+// ===== A10. Chatbot resets and guardrail decisions =====
+// Why: the agent and MCP logs record who asked, what the guardrail decided, and the stored marker. Look for: anonymous callers and pretexts.
+FexlerMCPToolCalls_CL
+| where tool == "reset_account_password"
+| project OriginalTime, caller, user=tostring(parse_json(arguments).username), gate_decision, request_excerpt
+FexlerLLMAgentLogs_CL
+| project OriginalTime, session_id, gate_decision, gate_reason, gate_marker_text, gate_marker_type, user_input
+
+
+// ===== A11. AD resets with no matching agent call =====
+// Why: an AD reset with no agent call means the service account was used directly. Look for: MinGap = null.
+let Agent = FexlerMCPToolCalls_CL | where tool == "reset_account_password"
+  | extend U=tolower(tostring(parse_json(arguments).username)) | project AgentTime=OriginalTime, U;
+FexlerSecurityEvent_CL
+| where EventID == 4724 | extend U=tolower(TargetUserName)
+| join kind=leftouter Agent on U
+| summarize MinGap=min(abs(datetime_diff('second', OriginalTime, AgentTime))) by OriginalTime, TargetUserName, SubjectUserName
+
+
+// ===== A12. Logons, failures and share access from FX-HELP01 =====
+// Why: logons, failures and share access from the compromised host. Look for: success vs failure keywords, local share paths, files read.
+FexlerSecurityEvent_CL
+| where IpAddress == "10.20.8.10" and tostring(EventID) in ("4624","4625","5140","5145")
+| summarize n=count(), First=min(OriginalTime) by tostring(EventID), TargetUserName, SubjectUserName, ShareName, ShareLocalPath, RelativeTargetName
+
+
+// ===== A13. Persistence executions =====
+// Why: planted persistence only matters if it runs. Look for: scheduled, unattended executions.
+FexlerSysmonProcess_CL
+| where Computer == "FX-HELP01" and EventID == "1"
+| where CommandLine has_any ("azure-diag-collect","azure-log-collector",".pkg-resources",".log-rotate","azure-diag.sh")
+| distinct OriginalTime, CommandLine
+
+
+// ===== A14. IMDS → ARM sequence =====
+// Why: an IMDS request followed by ARM traffic shows a token was issued. Look for: the same process connecting to ARM within milliseconds.
+FexlerSysmonNetwork_CL
+| where Computer == "FX-HELP01" and DestinationIp in ("169.254.169.254","4.150.240.10")
+| distinct OriginalTime, ProcessGuid, Image, DestinationIp, DestinationPort
+
+
+// ===== A15. it.admin sign-ins by IP and token =====
+// Why: ties tokens to sign-ins. Look for: non-interactive refreshes from unexpected IPs and user agents.
+FexlerSigninLogs_CL
+| where UserPrincipalName =~ "it.admin@fexler-logistics.co.uk"
+| project OriginalTime, IPAddress, AppDisplayName, IsInteractive, UserAgent, UniqueTokenIdentifier
