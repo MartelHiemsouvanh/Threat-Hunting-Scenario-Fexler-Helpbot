@@ -43,6 +43,22 @@ An attacker replayed a stolen **Azure admin token** to run code as root on an in
 8. **Persistence and staging.** Cron, a systemd timer, a `profile.d` hook, an SSH key, a hidden beacon copy, a trojan "IT inventory" script on a DC share, and a JSON file of harvested findings.
 9. **Response.** An on-call admin cut the C2 with an NSG deny rule but recorded no reason. Host persistence kept relaunching implants.
 
+## Evidence (Sentinel query results)
+
+*Sentinel shows times in local time (UTC-7). For example, 10:37:52 AM is 17:37:52 UTC.*
+
+**1. Stolen helpdesk account moves from the DMZ server to the domain controller.** Twelve network (Type 3) logons from FX-HELP01 (10.20.8.10) to FX-DC01, each about 90 ms after an implant tasking command.
+
+![helpdesk Type 3 logons to FX-DC01](images/helpdesk-logons-fx-dc01.png)
+
+**2. Share enumeration: allowed vs denied.** Event 5140/5145 audit keywords separate shares that were opened (`0x8020…` success: IT-Admin, Finance$, SYSVOL, NETLOGON) from admin shares that were refused (`0x8010…` failure: C$, ADMIN$).
+
+![Share access success and failure](images/share-access-success-failure.png)
+
+**3. What was read, and where it lives.** Three shares are served from `C:\LegacyShares` on the DC, outside the normal share root, and contain `wifi-passwords.txt`, firewall exports and finance files. Every share also shows a `test-wr.tmp` write probe.
+
+![Share local paths and files read](images/share-paths-files-read.png)
+
 ## Key Analytic Decisions
 
 - **The domain came from the attacker's own test commands.** The C2 IPs were shared Cloudflare edges with no hostname in the network logs. The domain appeared in the operator's `curl` egress tests.
