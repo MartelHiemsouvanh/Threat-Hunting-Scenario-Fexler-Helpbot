@@ -10,6 +10,16 @@ An attacker replayed a stolen **Azure admin token** to run code as root on an in
 
 13 analytics rules fired 206 times over the weekend, and **none was triaged**. I correlated **15+ log sources** to rebuild the full attack chain and identify the burned identities, and wrote a phased containment and recovery plan.
 
+## Skills Demonstrated
+
+- **KQL threat hunting** in Microsoft Sentinel / Log Analytics across 15+ log sources
+- **Cloud identity forensics:** Entra ID sign-ins, token (`uti`) correlation, Azure Activity, Run Command attribution
+- **AI/LLM security:** prompt-injection analysis, guardrail and MCP tool-call log review (OWASP LLM Top 10)
+- **Linux forensics:** Sysmon for Linux, C2 beacon analysis, cron / systemd / profile.d / SSH persistence
+- **Active Directory attacks:** GPP passwords, Kerberoasting, password spraying, share enumeration
+- **Network analysis:** VNet flow logs, NSG rule changes, Traffic Analytics baselining
+- **Incident response reporting:** MITRE ATT&CK mapping, IOCs, investigation bounds, phased containment
+
 ## Environment
 
 | Host | Role |
@@ -70,7 +80,7 @@ An attacker replayed a stolen **Azure admin token** to run code as root on an in
 
 ## Containment and Remediation (summary)
 
-Full plan in the [report](report.pdf).
+Full plan in the [report](Fexler-Helpbot-Threat-Hunt-Report.pdf).
 
 1. **Preserve:** snapshot disks; collect persistence files, Run Command folders and logs (Sysmon command lines are the only copy of the run-and-delete scripts).
 2. **Contain:** isolate FX-HELP01; remove the attacker's four NSG allow rules; block the C2 domain and attacker IP; take the chatbot offline.
