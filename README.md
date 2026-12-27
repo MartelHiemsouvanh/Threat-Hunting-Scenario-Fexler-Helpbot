@@ -1,6 +1,8 @@
+# Official [Cyber Range](http://joshmadakor.tech/cyber-range) Project
+
 # The Fexler Helpbot Compromise: AI Chatbot Abuse → Domain Controller
 
-**Platform:** Josh Madakor's Cyber Range (lab scenario) · **Tools:** Microsoft Sentinel / Log Analytics, KQL · **Environment:** Azure DMZ + core VNet, Linux and Windows hosts, Entra ID
+**Platform:** [Josh Madakor's Cyber Range](http://joshmadakor.tech/cyber-range) (lab scenario) · **Tools:** Microsoft Sentinel / Log Analytics, KQL · **Environment:** Azure DMZ + core VNet, Linux and Windows hosts, Entra ID
 
 ![Attack chain](images/attack-chain.png)
 
