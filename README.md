@@ -4,7 +4,7 @@
 
 ![Attack chain](images/attack-chain.png)
 
-## TL;DR
+## Executive Summary
 
 An attacker replayed a stolen **Azure admin token** to run code as root on an internet-facing **AI support chatbot** server through Azure Run Command. They stood up an **Empire C2** channel behind Cloudflare for about **15 hours**, then **socially engineered the chatbot**, whose guardrail checked ticket *format* only, into resetting two domain passwords. They stole the chatbot's own AD service account and used it to take over a help-desk account. From there they reached the **domain controller**: they read sensitive shares, decrypted a Group Policy password, Kerberoasted service accounts, obtained a cloud managed-identity token and planted six persistence mechanisms.
 
